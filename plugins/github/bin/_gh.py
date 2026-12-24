@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 PR_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)/?$")
@@ -108,7 +109,196 @@ def who(user):
 
 def comment_block(heading, author, when, body):
     return f"### {heading} by {who(author)} ({when})\n\n{(body or '').strip() or '_(no text)_'}\n"
-REMOTE_RE = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+# Anchored so that only github.com itself counts, however the URL spells it.
+REMOTE_RE = re.compile(
+    r"^(?:[a-z+]+://)?(?:[^/@]+@)?(?:ssh\.)?github\.com(?::\d+/|:|/)([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def read_items(component):
+    """The items of a Linker request."""
+    items = read_stdin(component).get("items")
+    if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("id") for i in items):
+        fail(component, "invalid input: items must be a list of objects with an id")
+    return items
+
+
+def write_items(items):
+    """Write a Linker response; an item left out means nothing was found."""
+    json.dump({"items": items}, sys.stdout)
+    print()
+
+
+def push_repo(cwd, branch):
+    """(owner, repo) of the repository the branch is pushed to, or None.
+
+    Only the remote is taken from configuration: the upstream branch may be
+    another branch altogether, such as the base it was created from.
+    """
+    remote = "origin"
+    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault", f"branch.{branch}.remote"):
+        value = git_out(cwd, "config", "--get", key)
+        if value and value != ".":
+            remote = value
+            break
+    # A remote may be configured as a URL instead of a name.
+    url = git_out(cwd, "remote", "get-url", "--push", remote) or remote
+    m = REMOTE_RE.match(url)
+    return m.groups() if m else None
+
+
+def start_commit(cwd, branch, base_branch, base_commit=None):
+    """The commit the branch started from, or None when it cannot be told.
+
+    In order: the recorded one, the oldest the branch reflog remembers, the
+    merge base. The last is the weakest: once the branch is merged into the
+    base it is the branch tip.
+    """
+    if base_commit and git_out(cwd, "cat-file", "-e", f"{base_commit}^{{commit}}") is not None:
+        return base_commit
+    log = git_out(cwd, "reflog", "show", "--format=%H", f"refs/heads/{branch}")
+    if log:
+        return log.splitlines()[-1]
+    for base in (base_branch, f"origin/{base_branch}") if base_branch else ():
+        found = git_out(cwd, "merge-base", base, f"refs/heads/{branch}")
+        if found:
+            return found
+    return None
+
+
+def own_commits(cwd, start, branch):
+    """Commits made on the branch since start, or None when git cannot say.
+
+    First parent only and no merges, so that merging the base does not adopt
+    the commits it brings.
+    """
+    out = git_out(cwd, "rev-list", "--first-parent", "--no-merges", f"{start}..refs/heads/{branch}")
+    return None if out is None else set(out.split())
+
+
+def rank(pr):
+    """Open pull requests outrank finished ones; then the newer number wins."""
+    return pr["state"] == "OPEN", pr["number"]
+
+
+_PR_FIELDS = "number url state isDraft"
+
+
+def _candidates_field(branch):
+    return (
+        f"pullRequests(headRefName: {json.dumps(branch, ensure_ascii=False)}, first: 20, "
+        "orderBy: {field: CREATED_AT, direction: DESC}) "
+        "{ nodes { " + _PR_FIELDS + " headRepository { nameWithOwner } "
+        "commits(last: 100) { nodes { commit { oid } } } } }"
+    )
+
+
+def graphql(query):
+    """Run one query with the user's gh login.
+
+    Returns (data, {alias: error message}), or None when gh cannot be used, so
+    that the caller can fall back to the public REST API.
+    """
+    try:
+        proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"],
+                              capture_output=True, text=True)
+        body = json.loads(proc.stdout)
+    except (FileNotFoundError, ValueError):
+        return None
+    # gh exits non-zero on partial errors but still prints what it got.
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict):
+        return None
+    errors = {e["path"][0]: e.get("message") or "query failed"
+              for e in body.get("errors") or [] if e.get("path")}
+    return data, errors
+
+
+def _node(pr):
+    return {"number": pr["number"], "url": pr["url"], "state": pr["state"], "draft": pr["isDraft"]}
+
+
+def _pick(candidates, head, own):
+    """The best candidate from the head repository that carries an own commit."""
+    matching = [
+        c for c in candidates
+        if ((c.get("headRepository") or {}).get("nameWithOwner") or "").lower() == head.lower()
+        and own & {n["commit"]["oid"] for n in c["commits"]["nodes"]}
+    ]
+    return _node(max(matching, key=rank)) if matching else None
+
+
+def pull_requests(describe, discover):
+    """Look up many pull requests at once.
+
+    describe maps a key to (owner, repo, number); discover maps a key to
+    (owner, repo, branch, own commits). Returns two dicts over the same keys,
+    each value (pull request or None, error or None). A described pull request
+    that cannot be read is an error; a branch without one is not.
+    """
+    if not describe and not discover:
+        return {}, {}
+    fields, keys = [], {}
+    for n, (key, (owner, repo, number)) in enumerate(describe.items()):
+        keys[f"d{n}"] = key
+        fields.append(f"d{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(repo)}) "
+                      f"{{ pullRequest(number: {number}) {{ {_PR_FIELDS} }} }}")
+    for n, (key, (owner, repo, branch, _)) in enumerate(discover.items()):
+        keys[f"f{n}"] = key
+        candidates = _candidates_field(branch)
+        fields.append(f"f{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(repo)}) "
+                      f"{{ nameWithOwner {candidates} parent {{ {candidates} }} }}")
+    answer = graphql("query { " + " ".join(fields) + " }")
+    if answer is None:
+        return ({k: _rest_describe(*v) for k, v in describe.items()},
+                {k: _rest_discover(*v) for k, v in discover.items()})
+
+    data, errors = answer
+    described, discovered = {}, {}
+    for alias, key in keys.items():
+        repo, error = data.get(alias), errors.get(alias)
+        if alias.startswith("d"):
+            pr = (repo or {}).get("pullRequest")
+            described[key] = (_node(pr), None) if pr else (None, error or "pull request not found")
+        elif not repo:
+            discovered[key] = (None, error or "repository not found")
+        else:
+            candidates = repo["pullRequests"]["nodes"]
+            candidates += ((repo.get("parent") or {}).get("pullRequests") or {}).get("nodes", [])
+            discovered[key] = (_pick(candidates, repo["nameWithOwner"], discover[key][3]), None)
+    return described, discovered
+
+
+def _rest_node(pr):
+    state = "MERGED" if pr.get("merged_at") else pr["state"].upper()
+    return {"number": pr["number"], "url": pr["html_url"], "state": state, "draft": bool(pr.get("draft"))}
+
+
+def _rest_describe(owner, repo, number):
+    try:
+        return _rest_node(api(f"repos/{owner}/{repo}/pulls/{number}")), None
+    except (SystemExit, ValueError, KeyError) as exc:
+        return None, str(exc) or "pull request not found"
+
+
+def _rest_discover(owner, repo, branch, own):
+    try:
+        info = api(f"repos/{owner}/{repo}")
+        full = info["full_name"]
+        repos = [full] + ([info["parent"]["full_name"]] if info.get("parent") else [])
+        head = urllib.parse.quote(f"{full.split('/')[0]}:{branch}", safe=":/")
+        candidates = [
+            (name, _rest_node(pr))
+            for name in repos
+            for pr in api(f"repos/{name}/pulls?head={head}&state=all&per_page=20")
+            if (((pr.get("head") or {}).get("repo") or {}).get("full_name") or "").lower() == full.lower()
+        ]
+        # Best first, so that commits are only fetched until one matches.
+        for name, pr in sorted(candidates, key=lambda c: rank(c[1]), reverse=True):
+            if own & {c["sha"] for c in paginate(f"repos/{name}/pulls/{pr['number']}/commits")}:
+                return pr, None
+        return None, None
+    except (SystemExit, ValueError, KeyError) as exc:
+        return None, str(exc) or "lookup failed"
 
 
 def git_out(cwd, *args):

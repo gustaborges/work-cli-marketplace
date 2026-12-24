@@ -19,7 +19,7 @@ upgrade work` refreshes what is offered; `work plugin update --check` and
 | Plugin | Components |
 | --- | --- |
 | `conventions` | Gitflow branch naming convention |
-| `github` | an issue backlog provider for `work backlog`; `work start <pull request URL>` / `<issue URL>` starters; pull request linker (manual only: `work link github-pr-linker <url>`; a plain start never guesses a pull request) and issue linker; importers for the pull request description, comments and diff and for the issue (only when the Work has the matching link) |
+| `github` | an issue backlog provider for `work backlog`; `work start <pull request URL>` / `<issue URL>` starters; pull request linker (finds and describes pull requests, see below) and issue linker; importers for the pull request description, comments and diff and for the issue (only when the Work has the matching link) |
 | `wsp` | repository locator backed by `wsp find` (requires the `wsp` CLI) |
 
 The `github` and `wsp` plugins need `python3`; `github` uses the `gh` CLI when available (needed for
@@ -30,6 +30,29 @@ role (older releases reject the whole plugin) and an authenticated `gh`.
 
 Each plugin is a self-contained directory under `plugins/`, listed in
 `marketplace.json`.
+
+## Pull request links
+
+`work refresh`, and the `work resume` and `work archive` lists, use the pull
+request linker to link your Works to their pull requests and show each one as
+`draft`, `open`, `merged` or `closed`. A plain `work start` never guesses a pull
+request.
+
+A pull request is linked only when all of these hold:
+
+- its head is the Work's branch in the repository the branch is pushed to (for a
+  fork, the pull request may be in the parent repository);
+- it contains a commit made on the Work's branch.
+
+So a branch with no commits of its own has no pull request, even when the branch
+name matches one. Among several, an open one wins over a finished one, then the
+newest. A link you set with `work link github-pr-linker <url>` is described but
+never replaced.
+
+Version 2.0.0 needs a Work CLI with `work refresh`. It publishes and reads the
+`scm.pull_request` link instead of `github.pull_request`, so Works that already
+hold a `github.pull_request` link are not described or imported from: link them
+again, or run `work refresh`.
 
 ## Branch naming conventions
 
@@ -56,5 +79,5 @@ Importers add files beside the worktree, never inside it, and never overwrite:
 | issue | `context/github/issue/issue.md` |
 
 They run automatically after `work start` when the Work carries a
-`github.pull_request`, `github.forked_pull_request`, or `github.issue` link, and on demand with `work import`.
+`scm.pull_request`, `scm.forked_pull_request`, or `github.issue` link, and on demand with `work import`.
 Importing again is refused while the file exists; remove it first.

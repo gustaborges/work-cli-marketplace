@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """github-issue-linker: finds the issue a Work is about.
 
-  stdin  {"inputs": {"worktree_path": "<abs>", "branch"?: "...",
-                     "github.pull_request"?: "<url>"}}
-  stdout {"value": "<issue url>"} or {} when no issue can be determined
+  stdin  {"items": [{"id": "1", "inputs": {"worktree_path": "<abs>",
+                     "branch"?: "...", "scm.pull_request"?: "<url>"}}]}
+  stdout {"items": [{"id": "1", "value": "<issue url>"} |
+                    {"id": "1", "error": "..."}]}; an item with no determinable
+         issue is left out
 
 Order of evidence, first hit wins:
   1. the issues the pull request closes ("Closes #12"), when the Work has one;
@@ -12,7 +14,6 @@ It never guesses from free text and never links a pull request as an issue.
 """
 import json
 import re
-import sys
 
 import _gh
 
@@ -24,7 +25,7 @@ def closing_issue(worktree, pr_ref):
     args = ["pr", "view", *([pr_ref] if pr_ref else []), "--json", "closingIssuesReferences"]
     proc = _gh.gh_in(worktree, args)
     if proc is None:
-        _gh.fail(NAME, "gh not found on PATH")
+        raise LookupError("gh not found on PATH")
     if proc.returncode != 0:
         return None  # no pull request (or no access): fall through to the branch
     for ref in json.loads(proc.stdout).get("closingIssuesReferences") or []:
@@ -53,17 +54,26 @@ def issue_from_branch(worktree, branch):
     return url if _gh.ISSUE_URL_RE.match(url) else None
 
 
-def main():
-    inputs = _gh.read_stdin(NAME).get("inputs", {})
+def find_issue(inputs):
     worktree = inputs.get("worktree_path")
     if not worktree:
-        _gh.fail(NAME, "missing input: worktree_path")
-
-    url = closing_issue(worktree, inputs.get("github.pull_request")) or issue_from_branch(
+        raise LookupError("missing input: worktree_path")
+    return closing_issue(worktree, inputs.get("scm.pull_request")) or issue_from_branch(
         worktree, inputs.get("branch")
     )
-    json.dump({"value": url} if url else {}, sys.stdout)
-    print()
+
+
+def main():
+    out = []
+    for item in _gh.read_items(NAME):
+        try:
+            url = find_issue(item.get("inputs") or {})
+        except (LookupError, OSError, ValueError) as exc:
+            out.append({"id": item["id"], "error": str(exc)})
+            continue
+        if url:
+            out.append({"id": item["id"], "value": url})
+    _gh.write_items(out)
 
 
 if __name__ == "__main__":

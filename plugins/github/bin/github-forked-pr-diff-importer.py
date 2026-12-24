@@ -4,4 +4,4 @@ import _gh
 
 
 if __name__ == "__main__":
-    _gh.import_pr_diff("github-forked-pr-diff-importer", "github.forked_pull_request", "forked-pull-request")
+    _gh.import_pr_diff("github-forked-pr-diff-importer", "scm.forked_pull_request", "forked-pull-request")
