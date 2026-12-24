@@ -107,8 +107,9 @@ def who(user):
     return "@" + user["login"] if user and user.get("login") else "unknown"
 
 
-def comment_block(heading, author, when, body):
-    return f"### {heading} by {who(author)} ({when})\n\n{(body or '').strip() or '_(no text)_'}\n"
+def comment_block(heading, author, when, body, comment_id=None, level=3):
+    identifier = f" [ID: {comment_id}]" if comment_id is not None else ""
+    return f"{'#' * level} {heading}{identifier} by {who(author)} ({when})\n\n{(body or '').strip() or '_(no text)_'}\n"
 # Anchored so that only github.com itself counts, however the URL spells it.
 REMOTE_RE = re.compile(
     r"^(?:[a-z+]+://)?(?:[^/@]+@)?(?:ssh\.)?github\.com(?::\d+/|:|/)([^/]+)/([^/]+?)(?:\.git)?/?$")
@@ -360,6 +361,98 @@ def _pr_section(title, blocks):
     return f"## {title}\n\n{body}\n"
 
 
+def review_threads(owner, repo, number, inline):
+    """Return complete GraphQL thread membership and state, or None on failure."""
+    threads, cursor = [], None
+    seen_cursors = set()
+    while True:
+        after = f", after: {json.dumps(cursor)}" if cursor else ""
+        query = (f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(repo)}) "
+                 f"{{ pullRequest(number: {number}) {{ reviewThreads(first: 100{after}) "
+                 "{ nodes { id isResolved comments(first: 100) "
+                 "{ nodes { id } pageInfo { hasNextPage endCursor } } } "
+                 "pageInfo { hasNextPage endCursor } } } } }")
+        answer = graphql(query)
+        try:
+            if answer is None or answer[1]:
+                return None
+            connection = answer[0]["repository"]["pullRequest"]["reviewThreads"]
+            threads.extend(connection["nodes"])
+            page = connection["pageInfo"]
+            if not page["hasNextPage"]:
+                break
+            cursor = page["endCursor"]
+            if not cursor or cursor in seen_cursors:
+                return None
+            seen_cursors.add(cursor)
+        except (KeyError, TypeError):
+            return None
+
+    try:
+        by_node = {c["node_id"]: c for c in inline}
+        if len(by_node) != len(inline):
+            return None
+        result, matched = [], set()
+        for thread in threads:
+            comments = thread["comments"]
+            nodes = list(comments["nodes"])
+            page = comments["pageInfo"]
+            seen_cursors = set()
+            while page["hasNextPage"]:
+                cursor = page["endCursor"]
+                if not cursor or cursor in seen_cursors:
+                    return None
+                seen_cursors.add(cursor)
+                query = (f"query {{ node(id: {json.dumps(thread['id'])}) "
+                         f"{{ ... on PullRequestReviewThread {{ comments(first: 100, after: {json.dumps(cursor)}) "
+                         "{ nodes { id } pageInfo { hasNextPage endCursor } } } } }")
+                answer = graphql(query)
+                if answer is None or answer[1]:
+                    return None
+                comments = answer[0]["node"]["comments"]
+                nodes.extend(comments["nodes"])
+                page = comments["pageInfo"]
+            ids = [node["id"] for node in nodes]
+            if not ids or any(node_id not in by_node or node_id in matched for node_id in ids) or len(set(ids)) != len(ids):
+                return None
+            if not isinstance(thread["isResolved"], bool):
+                return None
+            matched.update(ids)
+            result.append(("resolved" if thread["isResolved"] else "unresolved", [by_node[i] for i in ids]))
+        return result if matched == set(by_node) else None
+    except (KeyError, TypeError):
+        return None
+
+
+def rest_review_threads(inline):
+    """Group REST comments by their reply ancestry, including orphaned replies."""
+    by_id = {c["id"]: c for c in inline}
+    groups = {}
+    for comment in inline:
+        current, visited = comment, []
+        while current.get("in_reply_to_id") in by_id and current["id"] not in visited:
+            visited.append(current["id"])
+            current = by_id[current["in_reply_to_id"]]
+        if current["id"] in visited:
+            root = ("cycle", min(visited[visited.index(current["id"]):]))
+        elif current.get("in_reply_to_id") is not None:
+            root = ("missing", current["in_reply_to_id"])
+        else:
+            root = ("comment", current["id"])
+        groups.setdefault(root, []).append(comment)
+    return [("unknown", comments) for comments in groups.values()]
+
+
+def inline_thread_block(state, comments):
+    comments = sorted(comments, key=lambda c: c.get("created_at") or "")
+    first = comments[0]
+    location = f"{first['path']}:{first.get('line') or first.get('original_line') or '?'}"
+    blocks = [f"### {location} — {state}\n"]
+    blocks.extend(comment_block("comment", c.get("user"), c.get("created_at") or "",
+                                c.get("body"), c["id"], level=4) for c in comments)
+    return "\n".join(blocks)
+
+
 
 def import_pr_comments(component, key, folder):
     data = read_stdin(component)
@@ -371,6 +464,10 @@ def import_pr_comments(component, key, folder):
                if (r.get("body") or "").strip() or r.get("state") != "COMMENTED"]
     inline = paginate(f"{base}/pulls/{number}/comments")
     general = paginate(f"{base}/issues/{number}/comments")
+    threads = review_threads(owner, repo, number, inline)
+    if threads is None:
+        threads = rest_review_threads(inline)
+    threads.sort(key=lambda t: min((c.get("created_at") or "") for c in t[1]))
 
     def when(item, key):
         return item.get(key) or ""
@@ -378,16 +475,14 @@ def import_pr_comments(component, key, folder):
     text = f"# Pull request #{number}: conversation\n\n" + _pr_section(
         "Reviews",
         [comment_block(r["state"].lower().replace("_", " "), r.get("user"),
-                           when(r, "submitted_at"), r.get("body"))
+                           when(r, "submitted_at"), r.get("body"), r["id"])
          for r in sorted(reviews, key=lambda r: when(r, "submitted_at"))],
     ) + _pr_section(
         "Inline comments",
-        [comment_block(f"{c['path']}:{c.get('line') or c.get('original_line') or '?'}",
-                           c.get("user"), when(c, "created_at"), c.get("body"))
-         for c in sorted(inline, key=lambda c: when(c, "created_at"))],
+        [inline_thread_block(state, comments) for state, comments in threads],
     ) + _pr_section(
         "General comments",
-        [comment_block("comment", c.get("user"), when(c, "created_at"), c.get("body"))
+        [comment_block("comment", c.get("user"), when(c, "created_at"), c.get("body"), c["id"])
          for c in sorted(general, key=lambda c: when(c, "created_at"))],
     )
     write(data["output_dir"], f"context/github/{folder}/comments.md", text)
