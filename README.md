@@ -19,11 +19,16 @@ upgrade work` refreshes what is offered; `work plugin update --check` and
 | Plugin | Components |
 | --- | --- |
 | `conventions` | Gitflow branch naming convention |
-| `github` | `work start <pull request URL>` / `<issue URL>` starters; pull request linker (manual only: `work link github-pr-linker <url>`; a plain start never guesses a pull request) and issue linker; importers for the pull request description, comments and diff and for the issue (only when the Work has the matching link) |
+| `github` | an issue backlog provider for `work backlog`; `work start <pull request URL>` / `<issue URL>` starters; pull request linker (manual only: `work link github-pr-linker <url>`; a plain start never guesses a pull request) and issue linker; importers for the pull request description, comments and diff and for the issue (only when the Work has the matching link) |
 | `wsp` | repository locator backed by `wsp find` (requires the `wsp` CLI) |
 
 The `github` and `wsp` plugins need `python3`; `github` uses the `gh` CLI when available (needed for
 private repositories) and falls back to the public REST API for the starters.
+
+The `github` backlog provider needs a Work release with the `backlog-provider`
+role (older releases reject the whole plugin) and an authenticated `gh`. Work also
+includes `github-issues@builtin`; with both enabled you see two view groups and
+choose a Starter when opening an issue URL, so disable one if you want neither.
 
 Each plugin is a self-contained directory under `plugins/`, listed in
 `marketplace.json`.

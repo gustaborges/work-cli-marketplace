@@ -35,7 +35,7 @@ class PullRequestModesTest(unittest.TestCase):
     def test_manifest_gates_and_manual_linker(self):
         manifest = json.loads((BIN.parent / 'plugin.json').read_text())
         components = {c['name']: c for c in manifest['components']}
-        self.assertEqual(manifest['version'], '1.3.0')
+        self.assertEqual(manifest['version'], '1.4.0')
         self.assertNotIn('discover', components['github-pr-linker'])
         self.assertTrue(components['github-issue-linker']['discover']['automatic'])
         for mode, key in [('pr', 'github.pull_request'), ('forked-pr', 'github.forked_pull_request')]:

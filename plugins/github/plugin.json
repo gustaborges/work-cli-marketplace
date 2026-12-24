@@ -1,7 +1,15 @@
 {
   "name": "github",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "components": [
+    {
+      "name": "github-backlog-provider",
+      "role": "backlog-provider",
+      "display_name": "GitHub Issues (github@work)",
+      "description": "Lists open issues of a github.com repository using the gh CLI",
+      "entrypoint": "bin/github-backlog-provider.py",
+      "runtime": "python3"
+    },
     {
       "name": "github-pr-starter",
       "role": "starter",
