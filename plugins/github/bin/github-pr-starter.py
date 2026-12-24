@@ -46,10 +46,10 @@ def main():
             },
             "base_branch": branch,
             "start_modes": ["contribution", "fork"],
-            "meta": {"github.pull_request.number": int(number)},
+            "meta": {"scm.pull_request.number": int(number)},
             "modes": {
-                "contribution": {"links": {"github.pull_request": pr.get("html_url") or arg}},
-                "fork": {"links": {"github.forked_pull_request": pr.get("html_url") or arg}},
+                "contribution": {"links": {"scm.pull_request": pr.get("html_url") or arg}},
+                "fork": {"links": {"scm.forked_pull_request": pr.get("html_url") or arg}},
             },
         },
         sys.stdout,

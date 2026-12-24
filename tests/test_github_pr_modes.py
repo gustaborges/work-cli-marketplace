@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,26 +30,49 @@ class PullRequestModesTest(unittest.TestCase):
         with patch.object(_gh, 'api', return_value=PR):
             result = json.loads(self.run_script('github-pr-starter', {'arg': URL}))
         self.assertNotIn('links', result)
-        self.assertEqual(result['modes']['contribution']['links'], {'github.pull_request': URL})
-        self.assertEqual(result['modes']['fork']['links'], {'github.forked_pull_request': URL})
+        self.assertEqual(result['meta'], {'scm.pull_request.number': 12})
+        self.assertEqual(result['modes']['contribution']['links'], {'scm.pull_request': URL})
+        self.assertEqual(result['modes']['fork']['links'], {'scm.forked_pull_request': URL})
 
     def test_manifest_gates_and_manual_linker(self):
         manifest = json.loads((BIN.parent / 'plugin.json').read_text())
         components = {c['name']: c for c in manifest['components']}
-        self.assertEqual(manifest['version'], '1.3.0')
-        self.assertNotIn('discover', components['github-pr-linker'])
-        self.assertTrue(components['github-issue-linker']['discover']['automatic'])
-        for mode, key in [('pr', 'github.pull_request'), ('forked-pr', 'github.forked_pull_request')]:
+        self.assertEqual(manifest['version'], '2.0.1')
+        linker = components['github-pr-linker']
+        self.assertEqual(linker['key'], 'scm.pull_request')
+        # A plain start never asks for a pull request; only refresh does.
+        self.assertEqual(linker['discover']['on'], [{'event': 'refresh:requested'}])
+        self.assertRegex(URL, linker['describe']['pattern'])
+        issue = components['github-issue-linker']
+        self.assertEqual(issue['discover']['on'], [{'event': 'start:finalized'}])
+        self.assertIn('link:scm.pull_request:optional', issue['discover']['inputs'])
+        for mode, key in [('pr', 'scm.pull_request'), ('forked-pr', 'scm.forked_pull_request')]:
             for kind in ('description', 'comments', 'diff'):
                 c = components[f'github-{mode}-{kind}-importer']
                 self.assertEqual(c['inputs'], ['link:' + key])
                 self.assertEqual(c['on'], [{'event': 'start:finalized'}])
 
+    def test_issue_linker_answers_item_by_item(self):
+        def gh_in(cwd, args):
+            if cwd == 'broken':
+                return None
+            issue = 'https://github.com/example/project/issues/7'
+            refs = [{'url': issue}] if args[:3] == ['pr', 'view', URL] else []
+            return subprocess.CompletedProcess(args, 0, json.dumps({'closingIssuesReferences': refs}), '')
+        items = [{'id': 'a', 'inputs': {'worktree_path': 'w', 'scm.pull_request': URL}},
+                 {'id': 'b', 'inputs': {'worktree_path': 'w', 'branch': 'topic'}},
+                 {'id': 'c', 'inputs': {'worktree_path': 'broken'}}]
+        with patch.object(_gh, 'gh_in', side_effect=gh_in):
+            result = json.loads(self.run_script('github-issue-linker', {'items': items}))
+        self.assertEqual(result, {'items': [
+            {'id': 'a', 'value': 'https://github.com/example/project/issues/7'},
+            {'id': 'c', 'error': 'gh not found on PATH'}]})
+
     def test_importers_write_separate_equivalent_context(self):
         def api(endpoint, accept='application/vnd.github+json'):
             return 'diff content\n' if accept.endswith('diff') else PR
         with tempfile.TemporaryDirectory() as tmp, patch.object(_gh, 'api', side_effect=api), patch.object(_gh, 'paginate', return_value=[]):
-            for prefix, key, folder in [('pr', 'github.pull_request', 'pull-request'), ('forked-pr', 'github.forked_pull_request', 'forked-pull-request')]:
+            for prefix, key, folder in [('pr', 'scm.pull_request', 'pull-request'), ('forked-pr', 'scm.forked_pull_request', 'forked-pull-request')]:
                 for kind in ('description', 'comments', 'diff'):
                     self.run_script(f'github-{prefix}-{kind}-importer', {'inputs': {key: URL}, 'output_dir': tmp})
             base = Path(tmp) / 'context/github'

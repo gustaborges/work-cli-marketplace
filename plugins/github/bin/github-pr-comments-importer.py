@@ -4,4 +4,4 @@ import _gh
 
 
 if __name__ == "__main__":
-    _gh.import_pr_comments("github-pr-comments-importer", "github.pull_request", "pull-request")
+    _gh.import_pr_comments("github-pr-comments-importer", "scm.pull_request", "pull-request")

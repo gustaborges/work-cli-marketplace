@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "1.3.0",
+  "version": "2.0.1",
   "components": [
     {
       "name": "github-pr-starter",
@@ -19,12 +19,32 @@
     {
       "name": "github-pr-linker",
       "role": "linker",
-      "key": "github.pull_request",
+      "key": "scm.pull_request",
       "entrypoint": "bin/github-pr-linker.py",
       "runtime": "python3",
+      "discover": {
+        "automatic": true,
+        "on": [
+          {
+            "event": "refresh:requested"
+          }
+        ],
+        "inputs": [
+          "work:worktree_path",
+          "work:branch",
+          "work:base_branch",
+          "work:base_commit:optional"
+        ]
+      },
+      "describe": {
+        "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+/?$",
+        "inputs": [
+          "work:worktree_path:optional"
+        ]
+      },
       "manual": {
         "display_name": "GitHub pull request",
-        "description": "Links the pull request of the current branch"
+        "description": "A pull request on GitHub"
       }
     },
     {
@@ -43,12 +63,12 @@
         "inputs": [
           "work:worktree_path",
           "work:branch:optional",
-          "link:github.pull_request:optional"
+          "link:scm.pull_request:optional"
         ]
       },
       "manual": {
         "display_name": "GitHub issue",
-        "description": "Links the issue the pull request closes or the branch names"
+        "description": "An issue on GitHub"
       }
     },
     {
@@ -66,7 +86,7 @@
         "description": "Saves the title and description of the linked pull request"
       },
       "inputs": [
-        "link:github.pull_request"
+        "link:scm.pull_request"
       ]
     },
     {
@@ -84,7 +104,7 @@
         "description": "Saves the reviews and comments of the linked pull request"
       },
       "inputs": [
-        "link:github.pull_request"
+        "link:scm.pull_request"
       ]
     },
     {
@@ -102,7 +122,7 @@
         "description": "Saves the diff of the linked pull request"
       },
       "inputs": [
-        "link:github.pull_request"
+        "link:scm.pull_request"
       ]
     },
     {
@@ -138,7 +158,7 @@
         "description": "Saves the title and description of the forked pull request"
       },
       "inputs": [
-        "link:github.forked_pull_request"
+        "link:scm.forked_pull_request"
       ]
     },
     {
@@ -156,7 +176,7 @@
         "description": "Saves the reviews and comments of the forked pull request"
       },
       "inputs": [
-        "link:github.forked_pull_request"
+        "link:scm.forked_pull_request"
       ]
     },
     {
@@ -174,7 +194,7 @@
         "description": "Saves the diff of the forked pull request"
       },
       "inputs": [
-        "link:github.forked_pull_request"
+        "link:scm.forked_pull_request"
       ]
     }
   ],
