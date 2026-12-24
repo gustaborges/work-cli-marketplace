@@ -5,7 +5,7 @@
     {
       "name": "github-backlog-provider",
       "role": "backlog-provider",
-      "display_name": "GitHub Issues (github@work)",
+      "display_name": "GitHub Issues",
       "description": "Lists open issues of a github.com repository using the gh CLI",
       "entrypoint": "bin/github-backlog-provider.py",
       "runtime": "python3"

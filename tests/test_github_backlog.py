@@ -44,6 +44,13 @@ class BacklogProviderTest(unittest.TestCase):
             raise FileNotFoundError
         self.assertEqual(self.call(request, missing)['status'], 'dependency-unavailable')
 
+    def test_several_remotes_need_a_mapping(self):
+        urls = ['https://github.com/acme/a', 'https://github.com/acme/b', 'https://github.com.evil.example/c/d']
+        request = {'operation': 'discover', 'repository': {**REPO, 'git_fetch_urls': urls}, 'repository_config': {}}
+        self.assertEqual(self.call(request, self.gh())['status'], 'configuration-invalid')
+        mapped = {**request, 'repository_config': {'repository': 'acme/b'}}
+        self.assertEqual(self.call(mapped, self.gh())['status'], 'applicable')
+
     def test_list_scopes_search_and_continues(self):
         request = {'operation': 'list', 'repository': REPO, 'view': 'assigned', 'view_config': {'assignee': 'me'},
                    'limit': 2, 'cursor': 'c1', 'search': 'repo:other/x'}

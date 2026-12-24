@@ -26,9 +26,7 @@ The `github` and `wsp` plugins need `python3`; `github` uses the `gh` CLI when a
 private repositories) and falls back to the public REST API for the starters.
 
 The `github` backlog provider needs a Work release with the `backlog-provider`
-role (older releases reject the whole plugin) and an authenticated `gh`. Work also
-includes `github-issues@builtin`; with both enabled you see two view groups and
-choose a Starter when opening an issue URL, so disable one if you want neither.
+role (older releases reject the whole plugin) and an authenticated `gh`.
 
 Each plugin is a self-contained directory under `plugins/`, listed in
 `marketplace.json`.
