@@ -4,4 +4,4 @@ import _gh
 
 
 if __name__ == "__main__":
-    _gh.import_pr_diff("github-pr-diff-importer", "github.pull_request", "pull-request")
+    _gh.import_pr_diff("github-pr-diff-importer", "scm.pull_request", "pull-request")
