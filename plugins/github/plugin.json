@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "components": [
     {
       "name": "github-pr-starter",
@@ -44,7 +44,7 @@
       },
       "manual": {
         "display_name": "GitHub pull request",
-        "description": "Links the pull request of the current branch"
+        "description": "A pull request on GitHub"
       }
     },
     {
@@ -68,7 +68,7 @@
       },
       "manual": {
         "display_name": "GitHub issue",
-        "description": "Links the issue the pull request closes or the branch names"
+        "description": "An issue on GitHub"
       }
     },
     {
