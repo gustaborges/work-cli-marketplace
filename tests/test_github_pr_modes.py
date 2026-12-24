@@ -37,7 +37,7 @@ class PullRequestModesTest(unittest.TestCase):
     def test_manifest_gates_and_manual_linker(self):
         manifest = json.loads((BIN.parent / 'plugin.json').read_text())
         components = {c['name']: c for c in manifest['components']}
-        self.assertEqual(manifest['version'], '2.0.1')
+        self.assertEqual(manifest['version'], '2.1.0')
         linker = components['github-pr-linker']
         self.assertEqual(linker['key'], 'scm.pull_request')
         # A plain start never asks for a pull request; only refresh does.
